@@ -93,7 +93,11 @@ run(Arguments, Opts) ->
                Key when is_binary(Key) -> [{<<"authorization">>, <<"Bearer ", Key/binary>>}];
                _ -> []
            end,
+    %% beamai_mcp >= 2.2 defaults to the stateless 2026-07-28 protocol
+    %% (server/discover) with no fallback; Parallel's search MCP speaks the
+    %% session-based protocol, so stay on initialize explicitly.
     Config = #{transport => http,
+               protocol_mode => legacy,
                url => maps:get(url, Opts, ?URL),
                headers => [{<<"user-agent">>, <<?PROJECT/binary, "/", ?VERSION/binary>>} | Auth],
                timeout => Timeout,

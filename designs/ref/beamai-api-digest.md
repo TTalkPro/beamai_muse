@@ -237,7 +237,8 @@ The agent is a **pure map value**. `run`, `stream` and `resume` execute **synchr
                                            %% NOTE: there is NO `tools` key — tools live on the ChatClient
     system_prompt => <<"...">>,
     max_tool_iterations => 10,             %% default 10; exhaustion => {error, {max_tool_iterations, Calls}}  [V]
-    max_tool_calls => infinity,
+    max_tool_calls => 150,                 %% default 150, per-tool max_tool_calls_per_tool => 40 (infinity = off)
+    tool_call_limit_mode => tell_model,    %% default: over-limit calls are skipped and the model is told; error => {error, {max_tool_calls, Calls}}
     parallel_tools => true,
     memory => default | false | {window, N} | {store, Handle} | {Mod, Ref},
     conversation_id => <<"conv-or-task-id">>,
