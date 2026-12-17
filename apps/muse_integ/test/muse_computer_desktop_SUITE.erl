@@ -8,6 +8,7 @@
 
 -export([all/0, groups/0, init_per_suite/1, end_per_suite/1]).
 -export([network_refused/1, pool_desktop/1, browser_in_desktop/1]).
+-export([batch_and_unchanged/1, accessibility/1]).
 -export([isolation/1, display/1, screenshot/1, type_into_xterm/1, live_frame/1,
          offline_apps/1, variant_refused/1, stop_and_restart/1]).
 
@@ -20,7 +21,8 @@ all() -> [{group, desktop}].
 
 groups() ->
     [{desktop, [sequence],
-      [isolation, display, screenshot, type_into_xterm, live_frame, offline_apps,
+      [isolation, display, screenshot, type_into_xterm, batch_and_unchanged, live_frame,
+       offline_apps, accessibility,
        variant_refused, network_refused, stop_and_restart, pool_desktop, browser_in_desktop]}].
 
 init_per_suite(Config) ->
@@ -213,6 +215,83 @@ type_into_xterm(_Config) ->
     {ok, #{receipt := R1}} = muse_computer_desktop:desktop_action(?LEGACY(?O), Wait, #{idempotency_key => Key}),
     {ok, #{receipt := R1, warning := <<"This operation ID already has a receipt", _/binary>>}} =
         muse_computer_desktop:desktop_action(?LEGACY(?O), Wait, #{idempotency_key => Key}).
+
+%% M14: a batch in the xterm, one screenshot after the stable screen; an
+%% input that changes nothing is reported instead of sent again.
+batch_and_unchanged(_Config) ->
+    Skip = fun(A) -> muse_computer_desktop:desktop_action(?LEGACY(?O), A, #{skip_unchanged => true}) end,
+    Steps = [#{<<"action">> => <<"left_click">>, <<"coordinate">> => [100, 100]},
+             #{<<"action">> => <<"type">>, <<"text">> => <<"echo batch-m14 > /workspace/batch.txt">>},
+             #{<<"action">> => <<"key">>, <<"text">> => <<"Return">>}],
+    Time = fun(F) -> T = erlang:monotonic_time(millisecond), V = F(),
+                     {erlang:monotonic_time(millisecond) - T, V} end,
+    %% a click where the pointer already is returns at once (`mousemove
+    %% --sync` waited 15 s for a motion event that never came)
+    Click = #{<<"action">> => <<"left_click">>, <<"coordinate">> => [100, 100]},
+    {_, {ok, _}} = Time(fun() -> act(Click) end),
+    {Again, {ok, #{uncertain := false}}} = Time(fun() -> act(Click) end),
+    ct:pal("second click at the same spot: ~b ms", [Again]),
+    ?assert(Again < 5000),
+    T0 = erlang:monotonic_time(millisecond),
+    {ok, #{uncertain := false, warning := undefined, image := Image, receipt := R}} =
+        Skip(#{<<"actions">> => Steps}),
+    ct:pal("batch of 3 took ~b ms", [erlang:monotonic_time(millisecond) - T0]),
+    ?assert(jpeg(Image)),
+    ?assertMatch(#{<<"command">> := <<"desktop left_click (100, 100); type ", _/binary>>}, R),
+    until(<<"cat /workspace/batch.txt 2>/dev/null">>, <<"batch-m14\n">>, 20),
+    {ok, #{receipt := #{<<"id">> := Shot}}} = act(#{<<"action">> => <<"screenshot">>}),
+    T1 = erlang:monotonic_time(millisecond),
+    %% (not a mouse move: xterm hides the pointer while typing and shows it
+    %% again on motion, a real change)
+    {ok, #{image := <<>>, data := <<>>, unchanged := Shot, stored := false,
+           receipt := #{<<"stdout">> := <<"Screen unchanged", _/binary>>}}} =
+        Skip(#{<<"action">> => <<"wait">>, <<"duration">> => 0.2}),
+    ct:pal("unchanged input took ~b ms", [erlang:monotonic_time(millisecond) - T1]).
+
+%% M14: inspect LibreOffice Writer through AT-SPI, click a toolbar button by
+%% element number at its corrected position, zoom into the toolbar.
+accessibility(_Config) ->
+    ?assertMatch(#{<<"status">> := <<"succeeded">>}, run(<<"gui soffice --writer">>)),
+    Els = inspect_until(<<"Bold">>, 60),
+    ct:pal("inspect: ~b elements~n~s", [length(Els), muse_computer_desktop:format_elements(Els)]),
+    %% the first-start dialog, if any, goes away with Escape
+    case [E || E = #{<<"role">> := <<"dialog">>} <- Els] of
+        [] -> ok;
+        _ -> {ok, _} = act(#{<<"action">> => <<"key">>, <<"text">> => <<"Escape">>})
+    end,
+    Els2 = inspect_until(<<"Bold">>, 20),
+    [#{<<"n">> := N, <<"x">> := X, <<"y">> := Y, <<"w">> := W, <<"h">> := H} = Bold] =
+        [E || E = #{<<"name">> := <<"Bold">>} <- Els2],
+    ?assertNot(lists:member(<<"checked">>, maps:get(<<"states">>, Bold, []))),
+    %% below the menu bar (LibreOffice's root pane reports it 25 px too high)
+    ?assert(Y > 44),
+    {ok, #{uncertain := false}} = act(#{<<"action">> => <<"left_click">>, <<"element">> => N}),
+    #{<<"stdout">> := Pointer} = run(<<"xdotool getmouselocation --shell | head -2 | tr '\\n' ' '">>),
+    ?assertEqual(<<"X=", (integer_to_binary(X + W div 2))/binary, " Y=",
+                   (integer_to_binary(Y + H div 2))/binary, " ">>, Pointer),
+    [Bold2] = [E || E = #{<<"name">> := <<"Bold">>} <- inspect_until(<<"Bold">>, 5)],
+    ?assert(lists:member(<<"checked">>, maps:get(<<"states">>, Bold2, []))),
+    %% zoom into the toolbar
+    {ok, #{image := Z, stored := false, zoom := #{<<"factor">> := F}}} =
+        act(#{<<"action">> => <<"zoom">>, <<"region">> => [0, 40, 400, 120]}),
+    ?assert(jpeg(Z)),
+    ?assertEqual(3, F),
+    _ = run(<<"pkill -f soffice.bin; true">>).
+
+inspect_until(Name, 0) ->
+    {ok, #{elements := Els}} = act(#{<<"action">> => <<"inspect">>}),
+    ?assert(lists:any(fun(E) -> maps:get(<<"name">>, E, <<>>) =:= Name end, Els)),
+    Els;
+inspect_until(Name, Tries) ->
+    case act(#{<<"action">> => <<"inspect">>}) of
+        {ok, #{elements := Els}} ->
+            case lists:any(fun(E) -> maps:get(<<"name">>, E, <<>>) =:= Name end, Els) of
+                true -> Els;
+                false -> timer:sleep(1000), inspect_until(Name, Tries - 1)
+            end;
+        _ ->
+            timer:sleep(1000), inspect_until(Name, Tries - 1)
+    end.
 
 live_frame(_Config) ->
     Before = length(muse_store:list(?O, <<"computer-desktop-actions">>)),

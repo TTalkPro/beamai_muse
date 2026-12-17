@@ -12,7 +12,7 @@ export DISPLAY=:0 HOME=/workspace
 mkdir -p -m 1777 /tmp/.X11-unix
 Xvfb :0 -screen 0 1280x800x24 -nolisten tcp -dpi 96 </dev/null >/tmp/xvfb.log 2>&1 &
 xvfb=$!
-trap 'kill "$xvfb" ${wm:-} 2>/dev/null; exit 0' TERM INT
+trap 'kill "$xvfb" ${wm:-} ${a11y:-} 2>/dev/null; exit 0' TERM INT
 
 i=0
 while [ "$i" -lt 100 ]; do
@@ -21,6 +21,17 @@ while [ "$i" -lt 100 ]; do
     sleep 0.1
     i=$((i + 1))
 done
+
+# Accessibility (M14): at-spi-bus-launcher announces the a11y bus on the
+# X root window (AT_SPI_BUS), where GTK apps and /opt/openmuse/a11y.py find
+# it; its private session bus lives only for the launcher (no session bus
+# for anything else, no environment to pass). GTK apps load the AT-SPI
+# bridge by themselves; LibreOffice needs its GTK3 plugin and the switch
+# below. Menu entries inherit this environment, `gui` sets the same.
+export SAL_USE_VCLPLUGIN=gtk3 GNOME_ACCESSIBILITY=1
+dbus-run-session -- /usr/libexec/at-spi-bus-launcher --launch-immediately \
+    </dev/null >/tmp/at-spi.log 2>&1 &
+a11y=$!
 
 openbox --sm-disable </dev/null >/tmp/openbox.log 2>&1 &
 wm=$!

@@ -8,6 +8,9 @@ if [ $# -eq 0 ]; then
     exit 2
 fi
 command -v "$1" >/dev/null 2>&1 || { echo "gui: $1: command not found" >&2; exit 127; }
+# the accessibility switches of desktop-init (M14): LibreOffice's GTK3
+# plugin, so use_desktop `inspect` sees its controls
+export SAL_USE_VCLPLUGIN=gtk3 GNOME_ACCESSIBILITY=1
 log="/tmp/gui-$(basename "$1").log"
 setsid -f "$@" </dev/null >>"$log" 2>&1
 echo "started $1 (log: $log)"

@@ -35,19 +35,19 @@ b(L) -> [list_to_binary(S) || S <- L].
 
 input_argv_test() ->
     ?assertEqual(undefined, input(#{<<"action">> => <<"screenshot">>})),
-    ?assertEqual(b(["xdotool", "mousemove", "--sync", "640", "400", "click", "1"]),
+    ?assertEqual(b(["xdotool", "mousemove", "640", "400", "sleep", "0.05", "click", "1"]),
                  input(#{<<"action">> => <<"left_click">>, <<"coordinate">> => [640, 400]})),
     ?assertEqual(b(["xdotool", "click", "1"]), input(#{<<"action">> => <<"left_click">>})),
-    ?assertEqual(b(["xdotool", "mousemove", "--sync", "0", "0", "click", "--repeat", "2",
+    ?assertEqual(b(["xdotool", "mousemove", "0", "0", "sleep", "0.05", "click", "--repeat", "2",
                     "--delay", "120", "1"]),
                  input(#{<<"action">> => <<"double_click">>, <<"coordinate">> => [0, 0]})),
-    ?assertEqual(b(["xdotool", "mousemove", "--sync", "5", "6", "click", "3"]),
+    ?assertEqual(b(["xdotool", "mousemove", "5", "6", "sleep", "0.05", "click", "3"]),
                  input(#{<<"action">> => <<"right_click">>, <<"coordinate">> => [5, 6]})),
-    ?assertEqual(b(["xdotool", "mousemove", "--sync", "7", "8"]),
+    ?assertEqual(b(["xdotool", "mousemove", "7", "8", "sleep", "0.05"]),
                  input(#{<<"action">> => <<"mouse_move">>, <<"coordinate">> => [7, 8]})),
     ?assertEqual(b(["xdotool", "key", "--", "ctrl+l", "Return"]),
                  input(#{<<"action">> => <<"key">>, <<"text">> => <<"  ctrl+l   Return ">>})),
-    ?assertEqual(b(["xdotool", "mousemove", "--sync", "10", "20", "click", "--repeat", "5", "4"]),
+    ?assertEqual(b(["xdotool", "mousemove", "10", "20", "sleep", "0.05", "click", "--repeat", "5", "4"]),
                  input(#{<<"action">> => <<"scroll">>, <<"coordinate">> => [10, 20],
                          <<"scroll_direction">> => <<"up">>, <<"scroll_amount">> => 5})),
     ?assertEqual(b(["xdotool", "click", "--repeat", "3", "5"]),
@@ -80,10 +80,27 @@ scripts_test() ->
                    "Alt_L Alt_R Super_L Super_R Meta_L Meta_R ISO_Level3_Shift\n"
                    "\"$@\" || exit 3">>,
                  muse_computer_desktop:input_script()),
-    ?assertEqual(<<"sleep 0.5 || exit 3\nsleep 0.5\n"
+    %% M14: after input, wait for two equal probes instead of a fixed second
+    Settle = <<"sleep 0.15\n"
+               "p=; i=0\n"
+               "while [ \"$i\" -lt 12 ]; do\n"
+               "  scrot --quality 10 --overwrite /tmp/openmuse-probe.jpg 2>/dev/null || break\n"
+               "  h=$(cksum < /tmp/openmuse-probe.jpg)\n"
+               "  [ \"$h\" = \"$p\" ] && break\n"
+               "  p=$h; i=$((i + 1)); sleep 0.15\n"
+               "done">>,
+    ?assertEqual(<<Settle/binary, "\n"
                    "scrot --pointer --quality 80 --overwrite /tmp/s.jpg || exit 4\n"
                    "base64 -w0 /tmp/s.jpg || exit 4">>,
                  muse_computer_desktop:shot_script(true, <<"/tmp/s.jpg">>)),
+    ?assertEqual(Settle, muse_computer_desktop:settle_script(12)),
+    ?assertMatch({_, _}, binary:match(muse_computer_desktop:settle_script(5), <<"-lt 5 ]">>)),
+    ?assertEqual(<<"scrot --autoselect 10,20,100,50 --quality 90 --overwrite /tmp/z.jpg || exit 4\n"
+                   "/usr/bin/python3 -I /opt/openmuse/zoom.py /tmp/z.jpg || exit 4\n"
+                   "base64 -w0 /tmp/z.jpg || exit 4">>,
+                 muse_computer_desktop:zoom_script([10, 20, 110, 70], <<"/tmp/z.jpg">>)),
+    ?assertEqual(<<"exec /usr/bin/python3 -I /opt/openmuse/a11y.py \"$@\"">>,
+                 muse_computer_desktop:a11y_script()),
     ?assertEqual(<<"scrot --pointer --quality 80 --overwrite /tmp/s.jpg || exit 4\n"
                    "base64 -w0 /tmp/s.jpg || exit 4">>,
                  muse_computer_desktop:shot_script(false, <<"/tmp/s.jpg">>)).
@@ -118,7 +135,9 @@ action_validation_test() ->
     ?assertEqual(<<"Invalid input: expected int, received number">>,
                  E(#{<<"action">> => <<"left_click">>, <<"coordinate">> => [1.5, 0]})),
     ?assertEqual(<<"Invalid option: expected one of \"screenshot\"|\"left_click\"|\"double_click\"|"
-                   "\"right_click\"|\"mouse_move\"|\"type\"|\"key\"|\"scroll\"|\"wait\"">>,
+                   "\"right_click\"|\"mouse_move\"|\"type\"|\"key\"|\"scroll\"|\"wait\"|"
+                   "\"triple_click\"|\"middle_click\"|\"left_click_drag\"|\"left_mouse_down\"|"
+                   "\"left_mouse_up\"|\"zoom\"|\"inspect\"">>,
                  E(#{<<"action">> => <<"drag">>})),
     ?assertEqual(<<"Too big: expected number to be <=15">>,
                  E(#{<<"action">> => <<"scroll">>, <<"scroll_direction">> => <<"up">>,
@@ -157,6 +176,81 @@ describe_test() ->
     ?assertEqual(<<"desktop wait 2.5s">>,
                  describe(#{<<"action">> => <<"wait">>, <<"duration">> => 2.5})).
 
+%% M14: new actions, element, batch
+m14_argv_test() ->
+    ?assertEqual(b(["xdotool", "mousemove", "3", "4", "sleep", "0.05", "click", "--repeat", "3", "--delay", "100", "1"]),
+                 input(#{<<"action">> => <<"triple_click">>, <<"coordinate">> => [3, 4]})),
+    ?assertEqual(b(["xdotool", "click", "2"]), input(#{<<"action">> => <<"middle_click">>})),
+    ?assertEqual(b(["xdotool", "mousemove", "1", "2", "sleep", "0.05", "mousedown", "1"]),
+                 input(#{<<"action">> => <<"left_mouse_down">>, <<"coordinate">> => [1, 2]})),
+    ?assertEqual(b(["xdotool", "mouseup", "1"]), input(#{<<"action">> => <<"left_mouse_up">>})),
+    ?assertEqual(b(["xdotool", "mousemove", "1", "2", "sleep", "0.05", "mousedown", "1", "sleep", "0.1",
+                    "mousemove", "30", "40", "sleep", "0.05", "sleep", "0.1", "mouseup", "1"]),
+                 input(#{<<"action">> => <<"left_click_drag">>, <<"start_coordinate">> => [1, 2],
+                         <<"coordinate">> => [30, 40]})),
+    %% type at a coordinate clicks there first
+    ?assertEqual(b(["xdotool", "mousemove", "5", "6", "sleep", "0.05", "click", "1", "sleep", "0.3",
+                    "type", "--delay", "12", "--", "abc"]),
+                 input(#{<<"action">> => <<"type">>, <<"coordinate">> => [5, 6], <<"text">> => <<"abc">>})),
+    ?assertEqual(undefined, input(#{<<"action">> => <<"inspect">>})),
+    ?assertEqual(undefined, input(#{<<"action">> => <<"zoom">>, <<"region">> => [0, 0, 100, 100]})).
+
+m14_validation_test() ->
+    E = fun(Raw) -> {error, {422, Msg}} = parse(Raw), Msg end,
+    ?assertEqual(<<"left_click_drag needs start_coordinate; left_click_drag needs coordinate">>,
+                 E(#{<<"action">> => <<"left_click_drag">>})),
+    ?assertEqual(<<"The screen is 1280x800">>,
+                 E(#{<<"action">> => <<"left_click_drag">>, <<"start_coordinate">> => [1280, 0],
+                     <<"coordinate">> => [1, 1]})),
+    ?assertEqual(<<"zoom needs region">>, E(#{<<"action">> => <<"zoom">>})),
+    ?assertEqual(<<"region is [x0, y0, x1, y1] inside 1280x800, at least 4x4">>,
+                 E(#{<<"action">> => <<"zoom">>, <<"region">> => [10, 10, 12, 100]})),
+    ?assertEqual(<<"region is [x0, y0, x1, y1] inside 1280x800, at least 4x4">>,
+                 E(#{<<"action">> => <<"zoom">>, <<"region">> => [0, 0, 1281, 100]})),
+    ?assertMatch({ok, _}, parse(#{<<"action">> => <<"zoom">>, <<"region">> => [0, 0, 1280, 800]})),
+    ?assertEqual(<<"Give coordinate or element, not both">>,
+                 E(#{<<"action">> => <<"left_click">>, <<"element">> => 2, <<"coordinate">> => [1, 1]})),
+    ?assertEqual(<<"key does not take element">>,
+                 E(#{<<"action">> => <<"key">>, <<"text">> => <<"Return">>, <<"element">> => 2})),
+    ?assertMatch({ok, _}, parse(#{<<"action">> => <<"mouse_move">>, <<"element">> => 2})),
+    ?assertMatch({ok, _}, parse(#{<<"action">> => <<"type">>, <<"element">> => 2, <<"text">> => <<"x">>})),
+    ?assertEqual(<<"Give action, or actions for a batch">>, E(#{})),
+    Steps = [#{<<"action">> => <<"left_click">>, <<"coordinate">> => [1, 2]},
+             #{<<"action">> => <<"type">>, <<"text">> => <<"hi">>}],
+    ?assertMatch({ok, #{<<"actions">> := [_, _]}}, parse(#{<<"actions">> => Steps})),
+    ?assertEqual(<<"Give either action or actions, not both">>,
+                 E(#{<<"action">> => <<"wait">>, <<"actions">> => Steps})),
+    ?assertEqual(<<"With actions, put the fields inside each step">>,
+                 E(#{<<"actions">> => Steps, <<"text">> => <<"x">>})),
+    ?assertEqual(<<"screenshot cannot be a batch step">>,
+                 E(#{<<"actions">> => [#{<<"action">> => <<"screenshot">>}]})),
+    ?assertEqual(<<"type needs text">>, E(#{<<"actions">> => [#{<<"action">> => <<"type">>}]})),
+    ?assertMatch({error, {422, _}}, parse(#{<<"actions">> => []})),
+    ?assertMatch({error, {422, _}},
+                 parse(#{<<"actions">> => lists:duplicate(11, #{<<"action">> => <<"wait">>})})),
+    ?assertMatch({ok, _}, parse(#{<<"actions">> => lists:duplicate(10, #{<<"action">> => <<"wait">>})})).
+
+m14_describe_test() ->
+    ?assertEqual(<<"desktop left_click #3">>, describe(#{<<"action">> => <<"left_click">>, <<"element">> => 3})),
+    ?assertEqual(<<"desktop left_click_drag (1, 2) -> (3, 4)">>,
+                 describe(#{<<"action">> => <<"left_click_drag">>, <<"start_coordinate">> => [1, 2],
+                            <<"coordinate">> => [3, 4]})),
+    ?assertEqual(<<"desktop zoom [0, 0, 100, 50]">>,
+                 describe(#{<<"action">> => <<"zoom">>, <<"region">> => [0, 0, 100, 50]})),
+    ?assertEqual(<<"desktop left_click #2; type \"hi\"; key \"Return\"">>,
+                 describe(#{<<"actions">> => [#{<<"action">> => <<"left_click">>, <<"element">> => 2},
+                                              #{<<"action">> => <<"type">>, <<"text">> => <<"hi">>},
+                                              #{<<"action">> => <<"key">>, <<"text">> => <<"Return">>}]})).
+
+format_elements_test() ->
+    Els = [#{<<"n">> => 1, <<"role">> => <<"push button">>, <<"name">> => <<"OK">>,
+             <<"x">> => 600, <<"y">> => 400, <<"w">> => 80, <<"h">> => 24, <<"states">> => [<<"focused">>]},
+           #{<<"n">> => 2, <<"role">> => <<"text">>, <<"name">> => <<>>, <<"x">> => 1270, <<"y">> => 0,
+             <<"w">> => 40, <<"h">> => 20, <<"text">> => <<"a \"b\"">>}],
+    ?assertEqual(<<"#1 push button \"OK\" at (640, 412) 80x24 [focused]\n"
+                   "#2 text at (1279, 10) 40x20 = \"a \\\"b\\\"\"">>,
+                 muse_computer_desktop:format_elements(Els)).
+
 %% Service (fixture runner)
 
 service_test_() ->
@@ -178,7 +272,14 @@ service_test_() ->
       {"start creates the desktop container", fun start_desktop/0},
       {"attach refuses a container of the other variant", fun variant_mismatch/0},
       {"attach checks the desktop isolation settings", fun desktop_isolation/0},
-      {"light variant is unchanged with the desktop off", fun light_unchanged/0}]}.
+      {"light variant is unchanged with the desktop off", fun light_unchanged/0},
+      {"a batch sends its steps in order with one screenshot", fun batch/0},
+      {"a failed batch step stops the rest", fun batch_failed/0},
+      {"inspect lists and stores numbered elements", fun inspect/0},
+      {"an element is re-checked and clicked at its centre", fun element_click/0},
+      {"a changed element is refused before any input", fun element_changed/0},
+      {"zoom returns an enlarged crop without storing it", fun zoom/0},
+      {"an unchanged screen is not sent again", fun unchanged/0}]}.
 
 setup() ->
     ok = muse_store:init(#{storage => ram}),
@@ -259,12 +360,44 @@ default_reply([<<"volume">>, <<"inspect">> | _]) ->
                            <<"Driver">> => <<"local">>, <<"Options">> => null,
                            <<"Scope">> => <<"local">>}]));
 default_reply([<<"exec">> | _] = Args) ->
-    case lists:member(muse_computer_desktop:input_script(), Args) of
-        true -> ok(<<>>);
-        false -> ok(base64:encode(?JPEG))
+    Has = fun(Script) -> lists:member(Script, Args) end,
+    case {Has(muse_computer_desktop:input_script()), Has(muse_computer_desktop:a11y_script()),
+          lists:any(fun(A) -> binary:match(A, <<"zoom.py">>) =/= nomatch end, Args),
+          Has(muse_computer_desktop:settle_script(5))} of
+        {true, _, _, _} -> ok(<<>>);
+        {_, true, _, _} -> a11y_reply(Args);
+        {_, _, true, _} -> ok(<<"200x100 4\n", (base64:encode(?JPEG))/binary>>);
+        {_, _, _, true} -> ok(<<>>);
+        _ -> ok(base64:encode(?JPEG))
     end;
 default_reply(_) ->
     ok(<<>>).
+
+-define(ELS, [#{<<"role">> => <<"push button">>, <<"name">> => <<"OK">>, <<"x">> => 600, <<"y">> => 400,
+                <<"w">> => 80, <<"h">> => 24, <<"path">> => [0, 0, 3]},
+              #{<<"role">> => <<"text">>, <<"name">> => <<"Name">>, <<"x">> => 10, <<"y">> => 20,
+                <<"w">> => 200, <<"h">> => 30, <<"path">> => [0, 0, 5], <<"text">> => <<"abc">>}]).
+
+a11y_reply(Args) ->
+    case lists:last(Args) of
+        <<"list">> ->
+            ok(muse_json:encode(#{<<"elements">> => ?ELS, <<"truncated">> => false, <<"apps">> => [<<"soffice">>]}));
+        PathJson ->
+            {ok, Path} = muse_json:decode(PathJson),
+            case [E || E = #{<<"path">> := P} <- current_elements(), P =:= Path] of
+                [E] -> ok(muse_json:encode(E#{<<"ok">> => true}));
+                [] -> ok(muse_json:encode(#{<<"ok">> => false, <<"reason">> => <<"gone">>}))
+            end
+    end.
+
+current_elements() ->
+    case ets:lookup(?T, elements) of
+        [{elements, Els}] -> Els;
+        [] -> ?ELS
+    end.
+
+a11y_calls() ->
+    [A || A <- desktop_calls(), lists:member(muse_computer_desktop:a11y_script(), A)].
 
 sandbox(Variant, Running) ->
     #{container := C, volume := V, labels := L} = muse_computer:identity(?LEGACY(?O)),
@@ -381,7 +514,7 @@ input() ->
     %% input before the screenshot
     ?assertEqual([In, Shot], desktop_calls()),
     {ok, _} = act(#{<<"action">> => <<"left_click">>, <<"coordinate">> => [640, 400]}),
-    ?assertEqual([<<"xdotool">>, <<"mousemove">>, <<"--sync">>, <<"640">>, <<"400">>,
+    ?assertEqual([<<"xdotool">>, <<"mousemove">>, <<"640">>, <<"400">>, <<"sleep">>, <<"0.05">>,
                   <<"click">>, <<"1">>], lists:nthtail(16, lists:last(input_calls()))).
 
 intent() ->
@@ -642,3 +775,134 @@ light_unchanged() ->
     %% the light limits still apply to a light container
     ets:insert(?T, {inspect, put_in(sandbox(light, true), [<<"HostConfig">>, <<"Memory">>], 1610612736)}),
     ?assertEqual({error, {409, ?REFUSE}}, muse_computer:execute(?LEGACY(?O), #{command => <<"pwd">>})).
+
+%% M14 cases
+
+batch() ->
+    Steps = [#{<<"action">> => <<"left_click">>, <<"coordinate">> => [5, 6]},
+             #{<<"action">> => <<"type">>, <<"text">> => <<"hi">>},
+             #{<<"action">> => <<"key">>, <<"text">> => <<"Return">>}],
+    {ok, #{receipt := R, image := ?JPEG, uncertain := false, warning := undefined}} =
+        act(#{<<"actions">> => Steps}),
+    ?assertMatch(#{<<"command">> := <<"desktop left_click (5, 6); type \"hi\"; key \"Return\"">>,
+                   <<"status">> := <<"succeeded">>}, R),
+    Ins = [lists:nthtail(16, A) || A <- input_calls()],
+    ?assertEqual([b(["xdotool", "mousemove", "5", "6", "sleep", "0.05", "click", "1"]),
+                  b(["xdotool", "type", "--delay", "12", "--", "hi"]),
+                  b(["xdotool", "key", "--", "Return"])], Ins),
+    Settle = muse_computer_desktop:settle_script(5),
+    Kinds = [case {lists:member(muse_computer_desktop:input_script(), A), lists:member(Settle, A)} of
+                 {true, _} -> input;
+                 {_, true} -> settle;
+                 _ -> shot
+             end || A <- desktop_calls()],
+    ?assertEqual([input, settle, input, settle, input, shot], Kinds).
+
+batch_failed() ->
+    hook(fun([<<"exec">> | _] = Args, _) ->
+                 case lists:member(<<"hi">>, Args) of
+                     true -> exit_code(3);
+                     false -> default
+                 end;
+            (_, _) -> default
+         end),
+    Steps = [#{<<"action">> => <<"left_click">>, <<"coordinate">> => [5, 6]},
+             #{<<"action">> => <<"type">>, <<"text">> => <<"hi">>},
+             #{<<"action">> => <<"key">>, <<"text">> => <<"Return">>}],
+    {ok, #{receipt := R, uncertain := true, warning := W, image := ?JPEG}} = act(#{<<"actions">> => Steps}),
+    ?assertMatch(<<"Step 2 of 3 (type \"hi\"): The desktop input outcome is unknown", _/binary>>, W),
+    ?assertMatch({_, _}, binary:match(W, <<"The steps after it were not sent.">>)),
+    ?assertMatch(#{<<"status">> := <<"interrupted">>}, R),
+    ?assertEqual(2, length(input_calls())).
+
+inspect() ->
+    {ok, Shot = #{receipt := R, image := <<>>, elements := Els, stored := false}} =
+        act(#{<<"action">> => <<"inspect">>}),
+    ?assertEqual([1, 2], [N || #{<<"n">> := N} <- Els]),
+    ?assertMatch(#{<<"command">> := <<"desktop inspect">>, <<"stdout">> := <<"2 elements">>,
+                   <<"status">> := <<"succeeded">>}, R),
+    ?assertEqual(undefined, maps:get(warning, Shot)),
+    ?assertEqual([], input_calls()),
+    [A] = a11y_calls(),
+    ?assertEqual(<<"list">>, lists:last(A)),
+    %% no screenshot was taken or stored
+    ?assertEqual({error, {404, <<"No desktop screenshot yet">>}},
+                 muse_computer_desktop:latest_screenshot(?LEGACY(?O))),
+    %% an unreadable tree is a 502 and a failed receipt
+    hook(fun([<<"exec">> | _], _) -> exit_code(5); (_, _) -> default end),
+    ?assertMatch({error, {502, <<"The desktop's accessibility tree could not be read", _/binary>>}},
+                 act(#{<<"action">> => <<"inspect">>})).
+
+element_click() ->
+    {error, {409, <<"There is no element #1: run inspect first">>}} =
+        act(#{<<"action">> => <<"left_click">>, <<"element">> => 1}),
+    ?assertEqual([], input_calls()),
+    {ok, _} = act(#{<<"action">> => <<"inspect">>}),
+    %% the button moved since the inspect: its current centre is clicked
+    [B, T] = ?ELS,
+    ets:insert(?T, {elements, [B#{<<"x">> := 100, <<"y">> := 200}, T]}),
+    {ok, #{receipt := R}} = act(#{<<"action">> => <<"left_click">>, <<"element">> => 1}),
+    ?assertMatch(#{<<"command">> := <<"desktop left_click #1">>}, R),
+    [Verify] = lists:nthtail(1, a11y_calls()),
+    ?assertEqual([<<"verify">>, <<"[0,0,3]">>], lists:nthtail(length(Verify) - 2, Verify)),
+    ?assertEqual(b(["xdotool", "mousemove", "140", "212", "sleep", "0.05", "click", "1"]),
+                 lists:nthtail(16, lists:last(input_calls()))),
+    %% type into the text field by element
+    {ok, _} = act(#{<<"action">> => <<"type">>, <<"element">> => 2, <<"text">> => <<"x">>}),
+    ?assertEqual(b(["xdotool", "mousemove", "110", "35", "sleep", "0.05", "click", "1", "sleep", "0.3",
+                    "type", "--delay", "12", "--", "x"]),
+                 lists:nthtail(16, lists:last(input_calls()))).
+
+element_changed() ->
+    {ok, _} = act(#{<<"action">> => <<"inspect">>}),
+    [B, T] = ?ELS,
+    ets:insert(?T, {elements, [B#{<<"name">> := <<"Cancel">>}, T]}),
+    ?assertEqual({error, {409, <<"Element #1 (push button \"OK\") has changed or is no longer shown: "
+                                 "run inspect again">>}},
+                 act(#{<<"action">> => <<"left_click">>, <<"element">> => 1})),
+    ets:insert(?T, {elements, [T]}),
+    ?assertMatch({error, {409, _}}, act(#{<<"action">> => <<"left_click">>, <<"element">> => 1})),
+    ?assertEqual([], input_calls()),
+    %% in a batch, a later step that no longer matches stops the batch after the earlier input
+    Steps = [#{<<"action">> => <<"key">>, <<"text">> => <<"Tab">>},
+             #{<<"action">> => <<"left_click">>, <<"element">> => 1}],
+    {ok, #{uncertain := false, warning := W}} = act(#{<<"actions">> => Steps}),
+    ?assertMatch(<<"Step 2 of 2 (left_click #1) was not sent: Element #1", _/binary>>, W),
+    ?assertEqual(1, length(input_calls())).
+
+zoom() ->
+    {ok, #{receipt := R, image := ?JPEG, stored := false,
+           zoom := #{<<"region">> := [10, 20, 60, 45], <<"factor">> := 4}}} =
+        act(#{<<"action">> => <<"zoom">>, <<"region">> => [10, 20, 60, 45]}),
+    ?assertMatch(#{<<"command">> := <<"desktop zoom [10, 20, 60, 45]">>,
+                   <<"stdout">> := <<"Zoom [10, 20, 60, 45] x4">>}, R),
+    ?assertEqual({error, {404, <<"No desktop screenshot yet">>}},
+                 muse_computer_desktop:latest_screenshot(?LEGACY(?O))),
+    ?assertEqual([], input_calls()).
+
+unchanged() ->
+    Skip = fun(Raw) -> muse_computer_desktop:desktop_action(?LEGACY(?O), Raw, #{skip_unchanged => true}) end,
+    {ok, #{receipt := #{<<"id">> := First}}} = act(#{<<"action">> => <<"screenshot">>}),
+    %% the fixture always returns the same JPEG: the click changed nothing
+    {ok, Shot = #{receipt := R, image := <<>>, data := <<>>, unchanged := First, stored := false}} =
+        Skip(#{<<"action">> => <<"left_click">>, <<"coordinate">> => [1, 1]}),
+    ?assertMatch(#{<<"stdout">> := <<"Screen unchanged since receipt ", _/binary>>,
+                   <<"status">> := <<"succeeded">>}, R),
+    ?assertEqual(undefined, maps:get(warning, Shot)),
+    %% the latest screenshot is still the first one
+    ?assertMatch({ok, #{bytes := ?JPEG}}, muse_computer_desktop:latest_screenshot(?LEGACY(?O), First)),
+    %% without the option (the HTTP API) the image comes back as before
+    {ok, #{image := ?JPEG}} = act(#{<<"action">> => <<"left_click">>, <<"coordinate">> => [1, 1]}),
+    %% an explicit screenshot always has its image
+    {ok, #{image := ?JPEG}} = Skip(#{<<"action">> => <<"screenshot">>}),
+    %% a different screen is sent and stored
+    hook(fun([<<"exec">> | _] = Args, _) ->
+                 case lists:member(muse_computer_desktop:shot_script(true, <<"/tmp/openmuse-screenshot.jpg">>), Args) of
+                     true -> ok(base64:encode(<<255, 216, 255, 1, "other">>));
+                     false -> default
+                 end;
+            (_, _) -> default
+         end),
+    {ok, #{image := <<255, 216, 255, 1, "other">>, stored := true} = S2} =
+        Skip(#{<<"action">> => <<"key">>, <<"text">> => <<"Return">>}),
+    ?assertNot(maps:is_key(unchanged, S2)).

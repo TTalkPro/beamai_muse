@@ -27,7 +27,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends bash python3 git coreutils ca-certificates curl \
        xvfb openbox xdotool scrot x11-utils x11vnc xterm mupdf \
        fonts-dejavu-core fonts-noto-cjk \
-       libreoffice-writer libreoffice-calc \
+       libreoffice-writer libreoffice-calc libreoffice-gtk3 \
+       at-spi2-core dbus-daemon python3-pyatspi python3-pil \
        firefox-esr firefox-esr-l10n-zh-cn libpci3 libgl1-mesa-dri xclip locales tzdata \
        fonts-liberation fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/* \
@@ -36,6 +37,9 @@ RUN apt-get update \
     && chown 1000:1000 /workspace
 
 COPY files.py /opt/openmuse/files.py
+# M14: the accessibility helper (`inspect`, elements by number) and the zoom
+# scaler of use_desktop
+COPY a11y.py zoom.py /opt/openmuse/
 COPY desktop-init /opt/openmuse/desktop-init
 COPY Xresources /tmp/Xresources
 COPY gui /usr/local/bin/gui
@@ -54,7 +58,8 @@ COPY --from=browser init.sh browserd.py egress.py native-host ctl.py xpipack.py 
 # Its windows get no decoration and sit at the top-left corner (openbox
 # rule), so the extension's window geometry is the screen geometry
 # xdotool uses; other programs keep openbox's defaults.
-RUN chmod 0555 /opt/openmuse/files.py /opt/openmuse/desktop-init /usr/local/bin/gui \
+RUN chmod 0555 /opt/openmuse/files.py /opt/openmuse/a11y.py /opt/openmuse/zoom.py \
+       /opt/openmuse/desktop-init /usr/local/bin/gui \
     && cat /tmp/Xresources >> /etc/X11/app-defaults/XTerm && rm /tmp/Xresources \
     && cd /opt/muse-browser \
     && SYS=/usr/share/mozilla/extensions/{ec8030f7-c20a-464f-9b0e-13a3a9e97384} \

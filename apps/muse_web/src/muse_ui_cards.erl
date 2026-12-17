@@ -357,6 +357,10 @@ describe(<<"agent_status">>, _A, #{<<"tasks">> := []}) ->
 describe(Name, _A, Other) ->
     {[<<"调用了 "/utf8>>, ah_strong(Name, [], [])], done, raw(Other)}.
 
+desktop_action(#{<<"actions">> := Steps}) when is_list(Steps) ->
+    %% M14 batch: its steps, in order
+    [integer_to_binary(length(Steps)), <<" 步："/utf8>>,
+     lists:join(<<"、"/utf8>>, [desktop_action(S) || S <- Steps, is_map(S)])];
 desktop_action(A) ->
     Action = field(<<"action">>, A),
     Verb = case Action of
@@ -371,6 +375,11 @@ desktop_action(A) ->
                <<"wait">> -> <<"等待"/utf8>>;
                <<"mouse_move">> -> <<"移动鼠标"/utf8>>;
                <<"left_click_drag">> -> <<"拖动"/utf8>>;
+               <<"triple_click">> -> <<"三击"/utf8>>;
+               <<"left_mouse_down">> -> <<"按下鼠标"/utf8>>;
+               <<"left_mouse_up">> -> <<"松开鼠标"/utf8>>;
+               <<"zoom">> -> <<"放大查看"/utf8>>;
+               <<"inspect">> -> <<"读取界面控件"/utf8>>;
                _ -> Action
            end,
     Detail = case Action of

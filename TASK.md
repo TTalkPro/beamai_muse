@@ -35,6 +35,7 @@
 | M11 | 浏览器镜像改用 Debian 的 Chromium（apt），扩展适配 | [tasks/M11-chromium.md](tasks/M11-chromium.md) | ✅ 完成（已部署） |
 | M12 | 浏览器跑在对话的桌面电脑里；页面展示完成后再注入提取器 | [tasks/M12-browser-in-desktop.md](tasks/M12-browser-in-desktop.md) | ✅ 完成（已部署） |
 | M13 | 浏览器换成 Firefox ESR；任务失败分析 | [tasks/M13-firefox.md](tasks/M13-firefox.md) | ✅ 完成（已部署） |
+| M14 | 依赖升级（beamai 3.3.0 / beamai_extra 3.1.0 / bitcask 16.1.2）；桌面操作优化（借鉴 freefall：无障碍树元素编号、画面稳定后截图且无变化不发图、批量动作、补齐动作；修复 mousemove --sync 卡住） | [tasks/M14-desktop-use.md](tasks/M14-desktop-use.md) | ✅ 编码完成（未提交、未部署） |
 
 ## 外部 feedback
 

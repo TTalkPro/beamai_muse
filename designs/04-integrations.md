@@ -80,6 +80,23 @@ UI 登录使用 HttpOnly cookie `muse_session`（值为同一种 token，`SameSi
 - **文件传输**（新增）：`files.py` 增加 `read_file`/`write_file`（任意普通文件 ≤10 MB，base64，拒绝符号链接），`muse_computer:download/2`、`upload/3`；`GET /computer-files/<id>/download?path=` 以附件下载，`POST /computer-files/<id>/upload?dir=` 收 multipart 的 `file` 部分写进该目录（同名覆盖）。两者走会话 cookie（muse_ui_computer_files），不是 JSON API。
 - **回答产物的扫描**（新增，M9-11）：`files.py` 增加 `changed_since`（请求 `{operation, path: "/workspace", since, limit, maxBytes, depth}`，`since` 是 epoch 毫秒），从 `/workspace` 逐级用 `O_NOFOLLOW` 打开目录往下走，返回 mtime ≥ `since` 的普通文件 `{path, size, mtime}`（按路径排序），超过 `maxBytes` 的放进 `skipped`（`reason: too_large`，最多 50 条），超过 `limit` 个文件或走过 20000 个目录项时 `truncated: true`。跳过：符号链接（不跟随也不列出）、以 `.` 开头的文件和目录（含 `.venv`、`.cache`、`.openmuse-*` 临时文件）、`node_modules`、`__pycache__`、`venv`、`site-packages` 目录、`*.pyc`/`*.pyo`。Erlang 侧是 `muse_computer:changed_since/3`（默认 50 个、8 层、10 MB），是文件操作而不是 `run_computer_command`，所以不产生命令 receipt；电脑没在运行就失败，不会因此启动电脑。纯 Python 的单元测试在 `computer/tests/test_files.py`（eunit 的 `muse_files_py_tests` 调它），真实容器里的行为在 `muse_computer_SUITE` 的 Docker 组（`changed_since`）。镜像要重建才有这个操作；旧镜像返回失败，产物只是收集不到。
 
+### 3.2 桌面操作优化（M14，2026-12-16；借鉴 freefall，OpenMuse 没有）
+
+参照 walidboulanouar/freefall（MIT，macOS 语音 + 屏幕 agent）的四个做法，按 muse 的 Docker 桌面改写。目标是更少的模型往返、更少的截图 token，以及更准的点击位置。
+
+- **无障碍树（`inspect` + `element`）**：桌面镜像加 `at-spi2-core`、`python3-pyatspi`、`libreoffice-gtk3`。`desktop-init` 用 `dbus-run-session -- /usr/libexec/at-spi-bus-launcher --launch-immediately` 启动 a11y 总线：总线地址写在 X 根窗口的 `AT_SPI_BUS` 属性上，GTK 应用和辅助脚本都从这里找到它，所以不需要会话总线，也不需要新增容器环境变量（附着时会核对环境变量白名单）。`desktop-init` 和 `gui` 设置 `SAL_USE_VCLPLUGIN=gtk3 GNOME_ACCESSIBILITY=1`，让 LibreOffice 用 GTK3 插件并打开无障碍；openbox 菜单启动的程序继承 `desktop-init` 的环境。
+  - `/opt/openmuse/a11y.py list` 遍历所有显示中的顶层窗口，活动窗口排在最前，收集可交互角色（button、menu、menu item、check box、combo box、text、page tab、document text 等）以及有名字的 dialog/alert。限额：150 个元素、4000 个节点、8 秒；`MANAGES_DESCENDANTS` 的子树（Calc 单元格、长列表）不展开。名字缺省时取 description，因为工具栏按钮通常只有提示文字。可编辑字段带前 80 个字符；password text 永远不读。LibreOffice 的隐藏菜单栏会重复出现，同名 menu 只保留一个。
+  - **坐标校正**：LibreOffice 的 GTK3 root pane 报的屏幕坐标偏上了菜单栏的高度（25 px），它的整棵子树都跟着偏。规则是：子节点与父节点尺寸相同、位置不同且不在父节点内，就把它贴回父节点，并把这个偏移传给它的所有后代。`verify` 沿路径重算同样的校正。实测工具栏按钮的中心与截图一致。
+  - `inspect` 的结果只有文字，不发图：每个元素一行，`#N role "name" at (cx, cy) WxH [states] = "text"`，`at` 是中心点。元素（n、path、role、name）存在 `computer-desktop-elements/latest[:<id>]`，下一次 inspect 时覆盖。
+  - 动作可以用 `element: N` 代替 `coordinate`（left/double/triple/right/middle_click、mouse_move、scroll、type）。发送输入前先用 `a11y.py verify PATH` 重读这个元素：role 和 name 都没变才点它现在的中心，否则返回 409，要求重新 inspect，不发任何输入。`type` 带坐标或元素时，先点一下让它获得焦点，再打字。
+  - 元素名字和文字都是不可信的屏幕内容：工具结果里附带说明，智能体说明里也写明。
+- **等画面稳定再截图**：OpenMuse 输入后固定等 1 秒。现在是先等 0.15 秒，然后每 0.15 秒截一张质量 10、不带指针的探测图，用 `cksum` 比较，连续两张相同就截正式图；最多 12 张探测，约 2.5 秒封顶，探测失败就直接截。实测 xterm 约 0.33 秒。
+- **画面没变不再发图**（`skip_unchanged`，只有智能体工具开启）：截图记录多存一个 `sha256`。输入后的截图与最新一张字节相同时，不发图、也不存，结果写 `unchanged: <receiptId>`，receipt 的 stdout 是 `Screen unchanged since receipt …`，`screenshotUrl` 指向仍然有效的那一张。显式的 `screenshot` 永远带图；HTTP API（`/api/computer/desktop/actions`）照旧。注意：闪烁的光标（LibreOffice）或 xterm 打字后指针重新出现，都算画面变化，这时照常发图。
+- **一次调用多个动作**（`actions`）：1–10 个输入步骤（不能是 screenshot、zoom、inspect），顶层 `action` 和 `actions` 二选一。每步一次 `docker exec`，步骤之间做最多 5 张探测的稳定等待，最后只截一张图。整批共用一个 receipt 和一个幂等键，命令行是 `desktop step1; step2; …`。某步执行结果不确定时停止并标记 uncertain，后面的步骤不发；某步的元素对不上时也停止（第一步就对不上时返回 409，什么都没发）。
+- **新动作**：`triple_click`、`middle_click`、`left_click_drag`（`start_coordinate` 到 `coordinate`，mousedown/up 之间各停 0.1 秒）、`left_mouse_down`、`left_mouse_up`、`zoom`。`zoom` 用 `region: [x0, y0, x1, y1]`（至少 4×4）截取一块区域，由 `/opt/openmuse/zoom.py`（python3-pil）按整数倍放大到不超过 1280×800、最多 4 倍；结果带 `zoom: {region, factor}` 和换算说明，不当作最新截图保存，所以没有 `screenshotUrl`。
+- **修复（顺带发现）**：xdotool 的 `mousemove --sync` 移到指针已经在的位置时，会一直等一个不会到来的移动事件，卡 15 秒（真实容器里复现）。这个问题照搬自 OpenMuse，同一处点两次就会触发，批量和按元素点击时更常见。现在改为 `mousemove X Y sleep 0.05`：XTest 事件本来就是按顺序处理的。
+- 没有借鉴：语音、macOS 菜单栏、ScreenCaptureKit 连续帧流（muse 由模型主动请求截图）、本地 grounding 小模型、用小模型判断步骤是否完成。
+
 ## 4. 浏览器（`muse_browser` + `muse_browser_docker`，M9-16）
 
 OpenMuse 用 Playwright worker（无头 Chromium，经 CDP 控制）；2026-10-26 换过一版 WebChat/CDP worker（仍是无头 Chromium + CDP）。两者在检测页上都会暴露（`navigator.webdriver`、`HeadlessChrome`、SwiftShader、CDP 痕迹），在知乎、CSDN、Medium、搜狗/微信、小红书上被拦（2026-10-26/27 原型对比，原型目录已删除）。现在是**每个用户一个有界面的浏览器容器**（M9-16 是 Google Chrome，M11 起换成 Debian 的 Chromium），完全不用 CDP，细节见 [docs/browser.md](../docs/browser.md)：
